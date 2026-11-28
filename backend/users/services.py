@@ -8,6 +8,7 @@ from datetime import timedelta
 from django.db import transaction
 
 from .models import AssignmentAudit, CustomUser, InstitutionNotification, SupervisorInvitation
+from institutions.models import AcademicUnit
 
 
 def _capacity():
@@ -22,11 +23,19 @@ def invite_supervisor(institution, invited_by, data):
     username = staff_id
     if CustomUser.objects.filter(username=username).exists():
         raise ValidationError(f'Staff ID {staff_id} is already in use.')
+    academic_unit = None
+    department_code = data.get('department_code', '').strip()
+    if department_code:
+        academic_unit = AcademicUnit.objects.filter(institution=institution, code__iexact=department_code).first()
+        if academic_unit is None:
+            raise ValidationError(f'Unknown department_code {department_code}. Configure the academic structure first.')
     supervisor = CustomUser.objects.create_user(
         username=username, email=email, password=None, is_active=False,
         role=CustomUser.Role.SUPERVISOR, institution=institution, staff_id=staff_id,
         first_name=data.get('first_name', '').strip(), last_name=data.get('last_name', '').strip(),
-        department=data.get('department', '').strip(),
+        department=academic_unit.name if academic_unit else data.get('department', '').strip(),
+        academic_unit=academic_unit,
+        supervision_group=(academic_unit.supervision_group or academic_unit.code) if academic_unit else '',
     )
     token = get_random_string(48)
     invitation = SupervisorInvitation.objects.create(
@@ -104,6 +113,14 @@ def automatically_assign_student(student):
             )
             .order_by('id')
         )
+        # A configured group is mandatory for discipline-aware placement.
+        # Legacy accounts without a group remain assignable until an admin
+        # completes the institution's academic-structure setup.
+        if student.supervision_group:
+            supervisors = [
+                supervisor for supervisor in supervisors
+                if supervisor.supervision_group == student.supervision_group
+            ]
         available_supervisors = [
             supervisor
             for supervisor in supervisors
@@ -151,6 +168,8 @@ def _manually_assign_locked(student, supervisor, assigned_by, reason, force):
         raise ValidationError('Only students can be assigned to supervisors.')
     if not student.institution_id or student.institution_id != supervisor.institution_id:
         raise ValidationError('Students may only be assigned to supervisors in their own institution.')
+    if student.supervision_group and supervisor.supervision_group and student.supervision_group != supervisor.supervision_group:
+        raise ValidationError('Students may only be assigned to supervisors in their configured discipline group.')
     if not supervisor.is_active:
         raise ValidationError('Inactive supervisors cannot receive assignments.')
     if student.assigned_supervisor_id != supervisor.id and _assigned_count(supervisor) >= _capacity() and not force:

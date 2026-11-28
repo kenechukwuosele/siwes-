@@ -2,6 +2,7 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from institutions.models import Institution
+from institutions.models import AcademicUnit
 
 class CustomUser(AbstractUser):
     class Role(models.TextChoices):
@@ -27,6 +28,9 @@ class CustomUser(AbstractUser):
     course = models.CharField(max_length=255, blank=True, null=True)
     staff_id = models.CharField(max_length=50, blank=True, null=True, unique=True)
     department = models.CharField(max_length=255, blank=True, null=True)
+    academic_unit = models.ForeignKey(AcademicUnit, on_delete=models.SET_NULL, null=True, blank=True, related_name='members')
+    supervision_group = models.CharField(max_length=64, blank=True)
+    is_provisioned = models.BooleanField(default=False)
     placement_org = models.CharField(max_length=255, blank=True, null=True)
     acceptance_letter = models.FileField(upload_to='acceptance_letters/', blank=True, null=True)
     

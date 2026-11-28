@@ -11,6 +11,9 @@ const InstitutionAdminModule: React.FC = () => {
   const [overrideReason, setOverrideReason] = useState<Record<string, string>>({});
   const [capacity, setCapacity] = useState<number>(25);
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [studentCsvFile, setStudentCsvFile] = useState<File | null>(null);
+  const [academicUnits, setAcademicUnits] = useState<any[]>([]);
+  const [unitForm, setUnitForm] = useState({ name: '', code: '', kind: 'DEPARTMENT', supervision_group: '', parent: '' });
 
   const loadUsers = useCallback(async () => {
     try {
@@ -19,6 +22,8 @@ const InstitutionAdminModule: React.FC = () => {
       setUsers(data);
       const settings = await import('../services/api').then(m => m.authService.getAssignmentSettings());
       setCapacity(settings.supervisor_capacity);
+      const units = await import('../services/api').then(m => m.authService.getAcademicUnits());
+      setAcademicUnits(units);
     } catch {
       setError('Unable to load assignment data.');
     } finally {
@@ -55,6 +60,23 @@ const InstitutionAdminModule: React.FC = () => {
     catch { setError('CSV import failed. Required headers: first_name,last_name,email,staff_id,department.'); }
   };
 
+  const importStudents = async () => {
+    if (!studentCsvFile) return;
+    try {
+      const result = await import('../services/api').then(m => m.authService.importStudentRosterCsv(studentCsvFile));
+      if (result.errors?.length) setError(`Imported ${result.created + result.updated} roster records. ${result.errors.length} row(s) need attention.`);
+      await loadUsers();
+    } catch (requestError: any) { setError(requestError.response?.data ? JSON.stringify(requestError.response.data) : 'Student roster import failed.'); }
+  };
+
+  const saveAcademicUnit = async () => {
+    try {
+      await import('../services/api').then(m => m.authService.createAcademicUnit({ ...unitForm, parent: unitForm.parent ? Number(unitForm.parent) : null }));
+      setUnitForm({ name: '', code: '', kind: 'DEPARTMENT', supervision_group: '', parent: '' });
+      await loadUsers();
+    } catch (requestError: any) { setError(requestError.response?.data ? JSON.stringify(requestError.response.data) : 'Could not save academic unit.'); }
+  };
+
   return (
     <div className="p-6 md:p-8 h-full overflow-y-auto bg-slate-50 space-y-6">
       <header>
@@ -68,7 +90,22 @@ const InstitutionAdminModule: React.FC = () => {
         <div className="rounded-2xl bg-white border p-5"><p className="text-xs font-bold text-slate-400 uppercase">Awaiting Assignment</p><p className="mt-1 text-3xl font-black text-amber-600">{students.filter(student => student.assignment_status === 'AWAITING').length}</p></div>
       </div>
       <section className="bg-white border rounded-2xl p-5 space-y-3">
-        <div><h3 className="font-bold">Bulk invite supervisors</h3><p className="text-xs text-slate-500">Upload UTF-8 CSV: first_name,last_name,email,staff_id,department</p></div>
+        <div><h3 className="font-bold">Academic structure setup</h3><p className="text-xs text-slate-500">Confirm how your school is structured before importing students. Create flexible units for a faculty, school, department, or programme; programmes in the same SIWES supervision pool use the same group.</p></div>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+          <input value={unitForm.name} onChange={event => setUnitForm(form => ({ ...form, name: event.target.value }))} placeholder="e.g. Electrical & Information Engineering" className="border rounded-lg px-3 py-2 text-sm" />
+          <input value={unitForm.code} onChange={event => setUnitForm(form => ({ ...form, code: event.target.value.toUpperCase() }))} placeholder="Code, e.g. CU-EIE" className="border rounded-lg px-3 py-2 text-sm" />
+          <input value={unitForm.supervision_group} onChange={event => setUnitForm(form => ({ ...form, supervision_group: event.target.value.toUpperCase() }))} placeholder="Supervisor group, e.g. EIE" className="border rounded-lg px-3 py-2 text-sm" />
+          <select value={unitForm.parent} onChange={event => setUnitForm(form => ({ ...form, parent: event.target.value }))} className="border rounded-lg px-3 py-2 text-sm"><option value="">No parent / top level</option>{academicUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select>
+          <button onClick={saveAcademicUnit} disabled={!unitForm.name || !unitForm.code} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Add unit</button>
+        </div>
+        {!!academicUnits.length && <p className="text-xs text-slate-500">Configured: {academicUnits.map(unit => `${unit.name} (${unit.code}${unit.supervision_group ? ` → ${unit.supervision_group}` : ''})`).join(' · ')}</p>}
+      </section>
+      <section className="bg-white border rounded-2xl p-5 space-y-3">
+        <div><h3 className="font-bold">Bulk provision SIWES students</h3><p className="text-xs text-slate-500">Upload UTF-8 CSV: matric_number,first_name,last_name,email,department_code,course. Students can only sign up after their verified roster record has been provisioned.</p></div>
+        <div className="flex flex-wrap items-center gap-3"><input type="file" accept=".csv,text/csv" onChange={event => setStudentCsvFile(event.target.files?.[0] || null)} className="text-sm" /><button onClick={importStudents} disabled={!studentCsvFile} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Provision students</button></div>
+      </section>
+      <section className="bg-white border rounded-2xl p-5 space-y-3">
+        <div><h3 className="font-bold">Bulk invite supervisors</h3><p className="text-xs text-slate-500">Upload UTF-8 CSV: first_name,last_name,email,staff_id,department_code. The department must be configured above.</p></div>
         <div className="flex flex-wrap items-center gap-3"><input type="file" accept=".csv,text/csv" onChange={event => setCsvFile(event.target.files?.[0] || null)} className="text-sm" /><button onClick={importSupervisors} disabled={!csvFile} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Send invitations</button></div>
       </section>
       <section className="bg-white border rounded-2xl overflow-hidden">
@@ -80,7 +117,7 @@ const InstitutionAdminModule: React.FC = () => {
                 <div><p className="font-bold text-slate-800">{student.first_name} {student.last_name}</p><p className="text-xs text-slate-500">{student.matric_number || student.username} · {student.assignment_status === 'AWAITING' ? 'Awaiting assignment' : 'Assigned'}</p></div>
                 <select value={selectedSupervisor[student.id] || student.assigned_supervisor || ''} onChange={event => setSelectedSupervisor(values => ({ ...values, [student.id]: event.target.value }))} className="border rounded-lg px-3 py-2 text-sm">
                   <option value="">Select supervisor</option>
-                  {supervisors.map(supervisor => <option key={supervisor.id} value={supervisor.id}>{supervisor.first_name} {supervisor.last_name || supervisor.username} ({assignmentCounts[supervisor.id] || 0}/{capacity})</option>)}
+                  {supervisors.filter(supervisor => !student.supervision_group || !supervisor.supervision_group || supervisor.supervision_group === student.supervision_group).map(supervisor => <option key={supervisor.id} value={supervisor.id}>{supervisor.first_name} {supervisor.last_name || supervisor.username} ({supervisor.supervision_group || 'unmapped'} · {assignmentCounts[supervisor.id] || 0}/{capacity})</option>)}
                 </select>
                 <div className="flex items-center gap-2">
                   <label className="flex items-center gap-1 text-xs text-slate-500"><input type="checkbox" checked={Boolean(forceCapacity[student.id])} onChange={event => setForceCapacity(values => ({ ...values, [student.id]: event.target.checked }))} /> Override capacity</label>

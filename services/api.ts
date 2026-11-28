@@ -120,6 +120,13 @@ export const authService = {
     formData.append('csv_file', csvFile);
     return (await api.post('/users/supervisor-invitations/import/', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
   },
+  getAcademicUnits: async () => (await api.get('/users/academic-units/')).data,
+  createAcademicUnit: async (data: { name: string; code: string; kind?: string; supervision_group?: string; parent?: number | null }) => (await api.post('/users/academic-units/', data)).data,
+  importStudentRosterCsv: async (csvFile: File) => {
+    const formData = new FormData();
+    formData.append('csv_file', csvFile);
+    return (await api.post('/users/student-roster/import/', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
+  },
   activateSupervisor: async (token: string, password: string) => (await api.post('/auth/activate-supervisor/', { token, password })).data,
 };
 

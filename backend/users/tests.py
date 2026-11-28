@@ -93,6 +93,12 @@ class CompleteWorkflowTests(TestCase):
         self.itf = CustomUser.objects.create_user(username='itf-workflow', password='password-123', role='ITF_OFFICER')
 
     def test_student_supervisor_itf_workflow_and_school_isolation(self):
+        provisioned_student = CustomUser(
+            username='cu-student-workflow', email='student@cu.example', role='STUDENT',
+            institution=self.cu, matric_number='CU/001', is_provisioned=True, is_active=False,
+        )
+        provisioned_student.set_unusable_password()
+        provisioned_student.save()
         registration = self.client.post('/api/auth/register/', {
             'username': 'cu-student-workflow', 'email': 'student@cu.example', 'password': 'password-123',
             'role': 'STUDENT', 'first_name': 'CU', 'last_name': 'Student', 'matric_number': 'CU/001',
@@ -146,6 +152,15 @@ class CompleteWorkflowTests(TestCase):
         self.assertTrue(next(entry for entry in itf_logs.data if entry['id'] == log.id)['evidence_available'])
         self.assertEqual(itf_client.get(f'/api/logs/{log.id}/evidence/').status_code, 200)
         self.assertEqual(itf_client.patch(f'/api/logs/{log.id}/', {'status': 'REJECTED'}, format='json').status_code, 403)
+
+    def test_unprovisioned_matric_number_cannot_self_register(self):
+        response = self.client.post('/api/auth/register/', {
+            'username': 'CU/UNVERIFIED', 'email': 'unverified@cu.example', 'password': 'password-123',
+            'role': 'STUDENT', 'first_name': 'Unverified', 'last_name': 'Student',
+            'matric_number': 'CU/UNVERIFIED', 'institution': self.cu.id, 'course': 'Computer Science',
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('matric_number', response.data)
 
     def test_student_can_attach_multiple_protected_evidence_images(self):
         student = CustomUser.objects.create_user(username='multi-image-student', password='password-123', role='STUDENT', institution=self.cu, assigned_supervisor=self.cu_supervisor, assignment_status='ASSIGNED')

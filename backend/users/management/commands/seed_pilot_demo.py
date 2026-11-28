@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils.crypto import get_random_string
 
-from institutions.models import Institution
+from institutions.models import AcademicUnit, Institution
 from logbooks.models import LogEntry
 from users.models import CustomUser
 
@@ -56,6 +56,28 @@ class Command(BaseCommand):
                 institution.save()
                 schools[code] = institution
 
+            units = {}
+            unit_rows = [
+                ('CU-EIE', 'CU', 'Electrical and Information Engineering', 'SCHOOL', 'EIE', None),
+                ('CU-EIE-EE', 'CU', 'Electrical and Electronics Engineering', 'PROGRAMME', 'EIE', 'CU-EIE'),
+                ('CU-EIE-CE', 'CU', 'Computer Engineering', 'PROGRAMME', 'EIE', 'CU-EIE'),
+                ('CU-EIE-ICE', 'CU', 'Information and Communication Engineering', 'PROGRAMME', 'EIE', 'CU-EIE'),
+                ('CU-CS', 'CU', 'Computer Science', 'DEPARTMENT', 'SOFTWARE', None),
+                ('BABC-CS', 'BABC', 'Computer Science', 'DEPARTMENT', 'SOFTWARE', None),
+                ('UNILAG-CS', 'UNILAG', 'Computer Science', 'DEPARTMENT', 'COMPUTING', None),
+                ('UNILAG-CPE', 'UNILAG', 'Computer Engineering', 'DEPARTMENT', 'COMPUTING', None),
+            ]
+            for code, institution_code, name, kind, group, parent_code in unit_rows:
+                unit, _ = AcademicUnit.objects.update_or_create(
+                    institution=schools[institution_code], code=code,
+                    defaults={'name': name, 'kind': kind, 'supervision_group': group},
+                )
+                units[code] = unit
+            for code, institution_code, name, kind, group, parent_code in unit_rows:
+                if parent_code:
+                    units[code].parent = units[parent_code]
+                    units[code].save(update_fields=['parent'])
+
             accounts = [
                 ("ITF-ADMIN", "itf.admin@pilot.siwes.ng", CustomUser.Role.ITF_OFFICER, None, "ITF", "Admin", None, None, None),
                 ("CU-ADMIN", "admin@covenant.pilot.siwes.ng", CustomUser.Role.INSTITUTION_ADMIN, schools["CU"], "Adaeze", "Okafor", None, None, None),
@@ -91,6 +113,12 @@ class Command(BaseCommand):
                 user.is_staff = username == "ITF-ADMIN"
                 user.is_superuser = username == "ITF-ADMIN"
                 user.staff_id = username.upper().replace(".", "-")
+                user.academic_unit = {
+                    'CU-SUPERVISOR': units['CU-CS'], 'CU-2022-001': units['CU-CS'], 'CU-2022-002': units['CU-CS'],
+                    'BABC-SUPERVISOR': units['BABC-CS'], 'BABC-2022-001': units['BABC-CS'],
+                    'UNILAG-SUPERVISOR': units['UNILAG-CPE'], 'UNILAG-2022-001': units['UNILAG-CPE'],
+                }.get(username)
+                user.supervision_group = user.academic_unit.supervision_group if user.academic_unit else ''
                 user.set_password(password)
                 user.save()
                 seeded_users[username] = user
