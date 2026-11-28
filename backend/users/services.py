@@ -6,7 +6,6 @@ from django.utils import timezone
 from django.utils.crypto import get_random_string
 from datetime import timedelta
 from django.db import transaction
-from django.db.models import Count, Q
 
 from .models import AssignmentAudit, CustomUser, InstitutionNotification, SupervisorInvitation
 
@@ -91,20 +90,30 @@ def automatically_assign_student(student):
         return student
 
     with transaction.atomic():
-        supervisors = (
+        # PostgreSQL (including Neon) rejects SELECT ... FOR UPDATE combined
+        # with GROUP BY.  Lock the eligible supervisor rows first, then count
+        # their assignments while the transaction holds those locks.  This
+        # preserves deterministic least-loaded assignment without producing a
+        # 500 during public student registration.
+        supervisors = list(
             CustomUser.objects.select_for_update()
-            .filter(role=CustomUser.Role.SUPERVISOR, institution_id=student.institution_id, is_active=True)
-            .annotate(assignment_count=Count(
-                'assigned_students',
-                filter=Q(
-                    assigned_students__role=CustomUser.Role.STUDENT,
-                    assigned_students__assignment_status=CustomUser.AssignmentStatus.ASSIGNED,
-                ),
-            ))
-            .filter(assignment_count__lt=_capacity())
-            .order_by('assignment_count', 'id')
+            .filter(
+                role=CustomUser.Role.SUPERVISOR,
+                institution_id=student.institution_id,
+                is_active=True,
+            )
+            .order_by('id')
         )
-        supervisor = supervisors.first()
+        available_supervisors = [
+            supervisor
+            for supervisor in supervisors
+            if _assigned_count(supervisor) < _capacity()
+        ]
+        supervisor = min(
+            available_supervisors,
+            key=lambda candidate: (_assigned_count(candidate), candidate.id),
+            default=None,
+        )
         if supervisor:
             student.assigned_supervisor = supervisor
             student.assignment_status = CustomUser.AssignmentStatus.ASSIGNED
